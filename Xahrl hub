@@ -1,0 +1,144 @@
+local Player = game.Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
+
+-- 1. CLEANUP
+if CoreGui:FindFirstChild("XahrlV35") then CoreGui.XahrlV35:Destroy() end
+local sg = Instance.new("ScreenGui", CoreGui); sg.Name = "XahrlV35"
+
+-- DRAG LOGIC (RE-FIXED)
+local function makeDraggable(gui)
+    local dragging, dragInput, dragStart, startPos
+    gui.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; dragStart = input.Position; startPos = gui.Position
+            input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false end end)
+        end
+    end)
+    gui.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            gui.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+
+local function style(obj, color)
+    local corner = Instance.new("UICorner", obj); corner.CornerRadius = UDim.new(0, 6)
+    if obj:IsA("TextButton") or obj:IsA("TextLabel") or obj:IsA("TextBox") then
+        obj.Font = Enum.Font.Code; obj.TextSize = 13
+        if obj:IsA("TextButton") then
+            obj.BackgroundColor3 = color or Color3.fromRGB(20, 20, 25)
+            obj.TextColor3 = Color3.fromRGB(200, 200, 200)
+        end
+    end
+end
+
+-- UI SETUP
+local mainBtn = Instance.new("TextButton", sg); mainBtn.Text = "Xahrl Hub"; mainBtn.Size = UDim2.new(0, 120, 0, 40); mainBtn.Position = UDim2.new(0.05, 0, 0.4, 0); style(mainBtn, Color3.fromRGB(15, 15, 20))
+makeDraggable(mainBtn)
+
+local panel = Instance.new("Frame", sg); panel.Size = UDim2.new(0, 280, 0, 380); panel.Position = UDim2.new(0.5, -140, 0.2, 0); panel.Visible = false; panel.BackgroundColor3 = Color3.fromRGB(10, 11, 15); panel.BorderSizePixel = 0; style(panel)
+makeDraggable(panel)
+
+-- Title and Exit
+local title = Instance.new("TextLabel", panel); title.Size = UDim2.new(1, -40, 0, 40); title.Position = UDim2.new(0, 10, 0, 0); title.Text = "Xahrl // System_Logs"; title.TextColor3 = Color3.fromRGB(80, 150, 255); title.BackgroundTransparency = 1; title.TextXAlignment = Enum.TextXAlignment.Left; style(title)
+local closeBtn = Instance.new("TextButton", panel); closeBtn.Text = "X"; closeBtn.Size = UDim2.new(0, 30, 0, 30); closeBtn.Position = UDim2.new(1, -35, 0, 5); closeBtn.BackgroundColor3 = Color3.fromRGB(255, 80, 80); closeBtn.TextColor3 = Color3.new(1,1,1); style(closeBtn); closeBtn.MouseButton1Click:Connect(function() panel.Visible = false end)
+
+local scroll = Instance.new("ScrollingFrame", panel); scroll.Size = UDim2.new(1, -10, 1, -50); scroll.Position = UDim2.new(0, 5, 0, 45); scroll.BackgroundTransparency = 1; scroll.ScrollBarThickness = 3; scroll.CanvasSize = UDim2.new(0, 0, 0, 850); style(scroll)
+
+-- 2. LIST MENU (For Follow/Copy)
+local selectionList = Instance.new("ScrollingFrame", sg); selectionList.Size = UDim2.new(0, 200, 0, 250); selectionList.Position = UDim2.new(0.5, 150, 0.3, 0); selectionList.Visible = false; selectionList.BackgroundColor3 = Color3.fromRGB(10,11,15); style(selectionList)
+local stopBtn = Instance.new("TextButton", sg); stopBtn.Size = UDim2.new(0, 200, 0, 40); stopBtn.Position = UDim2.new(0.5, -100, 0.8, 0); stopBtn.BackgroundColor3 = Color3.fromRGB(150, 0, 0); stopBtn.TextColor3 = Color3.new(1, 1, 1); stopBtn.Visible = false; style(stopBtn)
+
+-- 3. STATE & HELPERS
+Vars = { FakeLag = false, Noclip = false, Spin = false, AntiRagdoll = false, Tracers = false, Platform = false, Speed = 20, Following = nil }
+
+local function addHeader(text, emoji, pos)
+    local h = Instance.new("TextLabel", scroll); h.Size = UDim2.new(0.9, 0, 0, 20); h.Position = UDim2.new(0.05, 0, 0, pos); h.Text = emoji .. " " .. text; h.TextColor3 = Color3.fromRGB(180, 180, 180); h.TextXAlignment = Enum.TextXAlignment.Left; h.BackgroundTransparency = 1; style(h)
+end
+
+local function addToggle(text, var, pos)
+    local b = Instance.new("TextButton", scroll); b.Size = UDim2.new(0.9, 0, 0, 30); b.Position = UDim2.new(0.05, 0, 0, pos)
+    b.Text = "  > " .. text; b.TextXAlignment = Enum.TextXAlignment.Left; b.BackgroundColor3 = Color3.fromRGB(20, 21, 26); style(b)
+    b.MouseButton1Click:Connect(function() 
+        Vars[var] = not Vars[var]
+        b.TextColor3 = Vars[var] and Color3.fromRGB(255, 80, 80) or Color3.fromRGB(200, 200, 200)
+        b.Text = (Vars[var] and "  [+] " or "  > ") .. text
+    end)
+end
+
+local function openPlayerList(mode)
+    selectionList.Visible = true; for _, c in pairs(selectionList:GetChildren()) do if not c:IsA("UICorner") then c:Destroy() end end
+    local y = 5
+    for _, p in pairs(Players:GetPlayers()) do if p ~= Player then
+        local b = Instance.new("TextButton", selectionList); b.Size = UDim2.new(0.9, 0, 0, 30); b.Position = UDim2.new(0.05, 0, 0, y); b.Text = p.Name; b.BackgroundColor3 = Color3.fromRGB(20,21,26); style(b)
+        b.MouseButton1Click:Connect(function() 
+            if mode == "follow" then Vars.Following = p; stopBtn.Visible = true; stopBtn.Text = "STOP FOLLOWING: " .. p.Name:upper() end
+            selectionList.Visible = false; panel.Visible = false
+        end); y = y + 35
+    end end
+    selectionList.CanvasSize = UDim2.new(0,0,0,y)
+end
+
+-- 4. BUTTON LAYOUT
+addHeader("Source", "🌐", 10)
+addToggle("Fake Lag (Broken)", "FakeLag", 35)
+addToggle("Noclip", "Noclip", 70)
+
+addHeader("Movement", "🚀", 115)
+addToggle("Spin", "Spin", 140)
+addToggle("Jump Platform", "Platform", 175)
+
+addHeader("Data", "📊", 220)
+addToggle("Tracers", "Tracers", 245)
+
+addHeader("Speed Configuration", "⚡", 290)
+local sBox = Instance.new("TextBox", scroll); sBox.PlaceholderText = "Input value..."; sBox.Size = UDim2.new(0.9, 0, 0, 30); sBox.Position = UDim2.new(0.05, 0, 0, 315); sBox.BackgroundColor3 = Color3.fromRGB(15, 16, 22); sBox.TextColor3 = Color3.new(1,1,1); style(sBox)
+sBox.FocusLost:Connect(function() Vars.Speed = tonumber(sBox.Text) or 20 end)
+
+addHeader("Origin / Teleport", "📍", 360)
+local tBox = Instance.new("TextBox", scroll); tBox.PlaceholderText = "Target user..."; tBox.Size = UDim2.new(0.9, 0, 0, 30); tBox.Position = UDim2.new(0.05, 0, 0, 385); tBox.BackgroundColor3 = Color3.fromRGB(15, 16, 22); tBox.TextColor3 = Color3.new(1,1,1); style(tBox)
+tBox.FocusLost:Connect(function()
+    local t = tBox.Text:lower(); for _, v in pairs(Players:GetPlayers()) do if v.Name:lower():sub(1, #t) == t and v.Character then Player.Character.HumanoidRootPart.CFrame = v.Character.HumanoidRootPart.CFrame end end
+end)
+
+local fBtn = Instance.new("TextButton", scroll); fBtn.Text = "  > Follow Player"; fBtn.Size = UDim2.new(0.9,0,0,30); fBtn.Position = UDim2.new(0.05,0,0,425); fBtn.TextXAlignment = Enum.TextXAlignment.Left; style(fBtn); fBtn.MouseButton1Click:Connect(function() openPlayerList("follow") end)
+
+addHeader("System Tools", "⚙️", 475)
+local rBtn = Instance.new("TextButton", scroll); rBtn.Text = "Rejoin Server"; rBtn.Position = UDim2.new(0.05, 0, 0, 500); rBtn.Size = UDim2.new(0.9, 0, 0, 30); style(rBtn); rBtn.MouseButton1Click:Connect(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId) end)
+local hBtn = Instance.new("TextButton", scroll); hBtn.Text = "Server Hop"; hBtn.Position = UDim2.new(0.05, 0, 0, 535); hBtn.Size = UDim2.new(0.9, 0, 0, 30); style(hBtn); hBtn.MouseButton1Click:Connect(function()
+    local s = HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/"..game.PlaceId.."/servers/Public?sortOrder=Asc&limit=100")).data
+    for _, v in pairs(s) do if v.playing < v.maxPlayers and v.id ~= game.JobId then TeleportService:TeleportToPlaceInstance(game.PlaceId, v.id) break end end
+end)
+
+stopBtn.MouseButton1Click:Connect(function() Vars.Following = nil; stopBtn.Visible = false; panel.Visible = true end)
+
+-- 5. ENGINE
+local plat = Instance.new("Part"); plat.Size = Vector3.new(10, 1, 10); plat.Anchored = true; plat.Transparency = 0.7; plat.Color = Color3.fromRGB(80, 150, 255); plat.Material = Enum.Material.Neon; plat.Parent = workspace
+
+mainBtn.MouseButton1Click:Connect(function() panel.Visible = not panel.Visible end)
+
+RunService.RenderStepped:Connect(function()
+    local char = Player.Character; if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+    char.Humanoid.WalkSpeed = Vars.Speed
+    if Vars.Platform then plat.CanCollide = true; plat.CFrame = char.HumanoidRootPart.CFrame * CFrame.new(0, -3.8, 0) else plat.CanCollide = false; plat.CFrame = CFrame.new(0, -500, 0) end
+    if Vars.Following and Vars.Following.Character then char.HumanoidRootPart.CFrame = Vars.Following.Character.HumanoidRootPart.CFrame * CFrame.new(0, 0, 4) end
+    if Vars.Spin then char.HumanoidRootPart.CFrame *= CFrame.Angles(0, math.rad(25), 0) end
+    if Vars.Noclip then for _, v in pairs(char:GetDescendants()) do if v:IsA("BasePart") then v.CanCollide = false end end end
+    
+    for _, p in pairs(Players:GetPlayers()) do if p ~= Player and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+        local t = p.Character:FindFirstChild("XTr") or Instance.new("Beam", p.Character); t.Name = "XTr"
+        t.Width0, t.Width1 = 0.1, 0.1; t.Enabled = Vars.Tracers; t.Color = ColorSequence.new(Color3.fromRGB(80, 150, 255))
+        local a0 = char.HumanoidRootPart:FindFirstChild("XAt") or Instance.new("Attachment", char.HumanoidRootPart); a0.Name = "XAt"
+        local a1 = p.Character.HumanoidRootPart:FindFirstChild("XAt") or Instance.new("Attachment", p.Character.HumanoidRootPart); a1.Name = "XAt"
+        t.Attachment0, t.Attachment1 = a0, a1
+    end end
+end)
